@@ -1,0 +1,8 @@
+services:
+  flexmark:
+    build: .
+    ports: ["7860:7860"]
+    volumes:
+      - ./models:/models:ro
+    environment:
+      FLEXMARK_WEIGHTS: /models/flexmark.pth

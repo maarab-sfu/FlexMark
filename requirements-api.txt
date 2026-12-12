@@ -1,0 +1,9 @@
+# Runtime deps for the API / demo image. torch + torchvision are installed
+# separately in the Dockerfile from the CPU wheel index.
+numpy>=1.26
+Pillow>=10.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+gradio>=5.0
+huggingface_hub>=0.25
