@@ -16,8 +16,9 @@ INTRO = """
 Demo of *FlexMark* (Arab, Ghorbanpour, Hefeeda — ACM MMSys 2024).
 Upload an image, type a short message, then try distortions to see whether the message survives.
 
-**Bits per block** sets the capacity–robustness trade-off: the image is split into a 4×4 grid and each
-block carries that many bits (1 → 16 bits, most robust; 3 → 48 bits, default; 8 → 128 bits).
+**Bits per block** sets the capacity–robustness trade-off: the image is split into a grid of α×α blocks
+(α = 32 → 4×4 grid) and each block carries that many bits. 1 bit per block is the paper's setting and the
+most robust; more bits per block raise capacity at the cost of robustness.
 REST API docs: [`/docs`](/docs).
 """
 
@@ -29,8 +30,14 @@ def build_demo(get_model: Callable) -> gr.Blocks:
         except Exception as e:  # HTTPException from the API layer, or missing weights
             raise gr.Error(getattr(e, "detail", str(e)))
 
+    def _cap(k):
+        try:
+            return get_model().capacity(int(k))
+        except Exception:
+            return capacity_bits(int(k))
+
     def cap_label(k):
-        n = capacity_bits(int(k))
+        n = _cap(k)
         return f"Capacity: **{n} bits** ({n // 8} ASCII characters)"
 
     def run(image, message, k, full_res, attack, strength):
@@ -39,7 +46,7 @@ def build_demo(get_model: Callable) -> gr.Blocks:
         model = _model()
         k = int(k)
         bits = text_to_bits(message or "")
-        cap = capacity_bits(k)
+        cap = model.capacity(k)
         if len(bits) > cap:
             raise gr.Error(f"Message is {len(bits)} bits; capacity at {k} bits/block is {cap}. "
                            "Shorten it or raise bits per block.")
@@ -77,9 +84,9 @@ def build_demo(get_model: Callable) -> gr.Blocks:
             with gr.Row():
                 with gr.Column():
                     inp = gr.Image(type="pil", label="Cover image")
-                    msg = gr.Textbox(label="Message", value="FlexMk", max_lines=1)
-                    k = gr.Slider(1, 8, value=3, step=1, label="Bits per block")
-                    cap = gr.Markdown(cap_label(3))
+                    msg = gr.Textbox(label="Message", value="Hi", max_lines=1)
+                    k = gr.Slider(1, 8, value=1, step=1, label="Bits per block")
+                    cap = gr.Markdown(cap_label(1))
                     full = gr.Checkbox(value=True, label="Keep original resolution")
                     attack = gr.Dropdown(ATTACKS, value="JPEG", label="Distortion")
                     strength = gr.Slider(0, 1, value=0.5, step=0.05, label="Distortion strength")
@@ -96,7 +103,7 @@ def build_demo(get_model: Callable) -> gr.Blocks:
             with gr.Row():
                 with gr.Column():
                     ex_img = gr.Image(type="pil", label="Watermarked image")
-                    ex_k = gr.Slider(1, 8, value=3, step=1, label="Bits per block (must match embedding)")
+                    ex_k = gr.Slider(1, 8, value=1, step=1, label="Bits per block (must match embedding)")
                     ex_btn = gr.Button("Extract", variant="primary")
                 with gr.Column():
                     ex_text = gr.Textbox(label="Message")

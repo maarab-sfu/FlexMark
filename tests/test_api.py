@@ -46,7 +46,9 @@ def test_payload_packing_puts_bits_in_msbs(k):
 
 def test_health():
     r = client.get("/api/health")
-    assert r.status_code == 200 and r.json()["status"] == "ok"
+    body = r.json()
+    assert r.status_code == 200 and body["status"] == "ok"
+    assert body["default_bits_per_block"] == 1 and body["capacity_bits"]["1"] == 16
 
 
 def test_embed_extract_shapes():
@@ -55,7 +57,7 @@ def test_embed_extract_shapes():
     assert Image.open(io.BytesIO(r.content)).size == (320, 240)
     assert r.headers["x-flexmark-bits"] == "".join(map(str, text_to_bits("hi")))
     r = client.post("/api/embed", files={"image": ("a.png", _png(), "image/png")},
-                    data={"bits": "1010", "full_res": "false"})
+                    data={"bits": "1010", "full_res": "false", "bits_per_block": "3"})
     assert Image.open(io.BytesIO(r.content)).size == (128, 128)
     r = client.post("/api/extract", files={"image": ("a.png", r.content, "image/png")},
                     data={"bits_per_block": "1"})
@@ -77,3 +79,16 @@ def test_rejects_bad_input():
 def test_attacks_keep_size(name):
     img = Image.open(io.BytesIO(_png()))
     assert apply_attack(img, name, 0.7).size == img.size
+
+
+def test_checkpoint_metadata(tmp_path):
+    """A checkpoint from training/train.py sets data_dim and the default bits per block."""
+    import torch
+    src = FlexMark(allow_random=True, weights="/nonexistent.pth", data_dim=512)
+    p = tmp_path / "flexmark.pth"
+    torch.save({"encoder_state_dict": src.encoder.state_dict(), "decoder_state_dict": src.decoder.state_dict(),
+                "data_dim": 512, "train_bits": 2}, p)
+    m = FlexMark(str(p))
+    assert (m.block, m.bits_per_block, m.capacity(1)) == (16, 2, 64)
+    img = Image.open(io.BytesIO(_png()))
+    assert len(m.extract(m.embed(img, [1, 0, 1])).bits) == 128

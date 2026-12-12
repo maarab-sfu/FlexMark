@@ -6,10 +6,10 @@ How the message is laid out (mirrors ``make_pair`` in the training script):
 * With ``data_dim=128`` the message is 16 bytes on a 4x4 grid; each byte is
   painted as a constant 32x32 tile of the "secret" image.
 * The decoder reads each 32x32 tile back and predicts its 8 bits (MSB first).
-* Training only penalises the top bits of every byte (``MBE``), so robustness
-  comes from the most significant bits. ``bits_per_block`` (1..8) is how many
-  of those top bits carry payload; it equals ``8 - bit_redundancy`` in the
-  paper's code. Fewer bits per block means more robust, lower capacity.
+* The paper pads each message bit with 7 random bits (1 bit per block, block
+  side = alpha); FlexMark.py trained on the top 3 bits of every byte (``MBE``).
+  ``bits_per_block`` (1..8) is how many top bits carry payload, i.e.
+  ``8 - bit_redundancy``. It defaults to what the checkpoint was trained with.
 
 ``full_res=True`` keeps the caller's resolution: the 128x128 watermark
 residual is upsampled and added to the original image, and extraction
@@ -125,21 +125,14 @@ class FlexMark:
 
     def __init__(self, weights: Optional[str] = None, data_dim: int = 128,
                  device: Optional[str] = None, allow_random: bool = False):
-        self.data_dim = data_dim
-        self.grid = _grid(data_dim)
-        self.block = IMG_SIZE // self.grid
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-
-        self.encoder = Generator1(in_channel=6, g_conv_dim=64, alpha=0.01)
-        self.decoder = Decoder2(in_channel=3, g_conv_dim=64, img_size=self.block)
-
         weights = weights or os.environ.get("FLEXMARK_WEIGHTS")
         self.weights = weights
         self.random_weights = False
+        ckpt = None
         if weights and os.path.exists(weights):
             ckpt = torch.load(weights, map_location="cpu", weights_only=False)
-            self.encoder.load_state_dict(ckpt["encoder_state_dict"])
-            self.decoder.load_state_dict(ckpt["decoder_state_dict"])
+            data_dim = ckpt.get("data_dim", data_dim)
         elif allow_random:
             self.random_weights = True
         else:
@@ -147,6 +140,16 @@ class FlexMark:
                 f"FlexMark checkpoint not found at {weights!r}. Set FLEXMARK_WEIGHTS to a "
                 ".pth file containing encoder_state_dict and decoder_state_dict."
             )
+        self.data_dim = data_dim
+        self.grid = _grid(data_dim)
+        self.block = IMG_SIZE // self.grid
+        # bits per block the model was trained to carry (paper: 1; FlexMark.py: 3)
+        self.bits_per_block = int((ckpt or {}).get("train_bits", 1))
+        self.encoder = Generator1(in_channel=6, g_conv_dim=64, alpha=0.01)
+        self.decoder = Decoder2(in_channel=3, g_conv_dim=64, img_size=self.block)
+        if ckpt is not None:
+            self.encoder.load_state_dict(ckpt["encoder_state_dict"])
+            self.decoder.load_state_dict(ckpt["decoder_state_dict"])
         self.encoder.to(self.device).eval()
         self.decoder.to(self.device).eval()
 
@@ -182,8 +185,9 @@ class FlexMark:
 
     # ---------------------------------------------------------------- API
     @torch.no_grad()
-    def embed(self, image: Image.Image, bits: Sequence[int], bits_per_block: int = 3,
+    def embed(self, image: Image.Image, bits: Sequence[int], bits_per_block: Optional[int] = None,
               full_res: bool = True) -> Image.Image:
+        bits_per_block = bits_per_block or self.bits_per_block
         self._check_k(bits_per_block)
         values = self._bytes_from_payload(bits, bits_per_block)
         secret = self._secret(values).to(self.device)
@@ -197,8 +201,9 @@ class FlexMark:
         return _to_image(orig + residual)
 
     @torch.no_grad()
-    def extract(self, image: Image.Image, bits_per_block: int = 3,
+    def extract(self, image: Image.Image, bits_per_block: Optional[int] = None,
                 n_bits: Optional[int] = None) -> ExtractResult:
+        bits_per_block = bits_per_block or self.bits_per_block
         self._check_k(bits_per_block)
         x = _to_tensor(image).to(self.device)
         b = self.block

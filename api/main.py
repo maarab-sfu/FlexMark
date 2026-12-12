@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from PIL import Image, UnidentifiedImageError
 
-from flexmark import FlexMark, WeightsNotFoundError, capacity_bits
+from flexmark import FlexMark, WeightsNotFoundError
 from flexmark.inference import hex_to_bits, parse_bits, psnr, text_to_bits
 
 log = logging.getLogger("flexmark.api")
@@ -96,11 +96,11 @@ app = FastAPI(title="FlexMark API", version="1.0.0",
 def health():
     try:
         m = get_model()
-        status = {"status": "ok", "device": str(m.device), "random_weights": m.random_weights}
+        return {"status": "ok", "device": str(m.device), "random_weights": m.random_weights,
+                "block_size": m.block, "default_bits_per_block": m.bits_per_block,
+                "capacity_bits": {k: m.capacity(k) for k in range(1, 9)}}
     except HTTPException:
-        status = {"status": "no_weights", "detail": _model_error}
-    status["capacity_bits"] = {k: capacity_bits(k) for k in range(1, 9)}
-    return status
+        return {"status": "no_weights", "detail": _model_error}
 
 
 @app.post("/api/embed", responses={200: {"content": {"image/png": {}}}})
@@ -109,10 +109,12 @@ def embed(
     message: Optional[str] = Form(None, description="UTF-8 text to embed"),
     bits: Optional[str] = Form(None, description="payload as a 0/1 string"),
     hex: Optional[str] = Form(None, description="payload as hex"),
-    bits_per_block: int = Form(3, ge=1, le=8, description="1 = most robust, 8 = most capacity"),
+    bits_per_block: Optional[int] = Form(None, ge=1, le=8,
+                                         description="1 = most robust (paper), 8 = most capacity; default: as trained"),
     full_res: bool = Form(True, description="keep input resolution (else return 128x128)"),
 ):
     model = get_model()
+    bits_per_block = bits_per_block or model.bits_per_block
     payload = _payload(message, bits, hex)
     img = _read_image(image)
     try:
@@ -132,10 +134,11 @@ def embed(
 @app.post("/api/extract")
 def extract(
     image: UploadFile = File(...),
-    bits_per_block: int = Form(3, ge=1, le=8),
+    bits_per_block: Optional[int] = Form(None, ge=1, le=8),
     n_bits: Optional[int] = Form(None, ge=1, description="truncate to the payload length"),
 ):
     model = get_model()
+    bits_per_block = bits_per_block or model.bits_per_block
     img = _read_image(image)
     r = model.extract(img, bits_per_block=bits_per_block, n_bits=n_bits)
     return JSONResponse({

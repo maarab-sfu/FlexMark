@@ -21,7 +21,7 @@ This repo includes an inference-only package (`flexmark/`), a small REST API (`a
 (`space/`) that all run from one Docker image. The same image works as a Hugging Face Docker Space.
 
 ### Weights
-Training checkpoints are not in the repo. Copy one (e.g. `saved_models/COCO-128bits/model_50.pth`, a dict
+Training checkpoints are not in the repo. To retrain, see [training/README.md](training/README.md). Copy one (e.g. `saved_models/COCO-128bits/model_50.pth`, a dict
 with `encoder_state_dict` and `decoder_state_dict`) to `models/flexmark.pth`, or point `FLEXMARK_WEIGHTS`
 at it, or upload it to a Hugging Face model repo and set `FLEXMARK_HF_REPO=<user>/<repo>`.
 
@@ -34,17 +34,17 @@ docker compose up --build          # mounts ./models; UI at http://localhost:786
 | Method | Path | Body (multipart) | Returns |
 |---|---|---|---|
 | GET | `/api/health` | | model status, capacity per setting |
-| POST | `/api/embed` | `image`, one of `message`/`bits`/`hex`, `bits_per_block` (1–8, default 3), `full_res` | watermarked PNG; `X-FlexMark-Bits`, `X-FlexMark-PSNR` headers |
+| POST | `/api/embed` | `image`, one of `message`/`bits`/`hex`, `bits_per_block` (1–8, default: as trained), `full_res` | watermarked PNG; `X-FlexMark-Bits`, `X-FlexMark-PSNR` headers |
 | POST | `/api/extract` | `image`, `bits_per_block`, optional `n_bits` | JSON: `bits`, `hex`, `text`, per-bit `confidence` |
 
 ```bash
-curl -F image=@cat.jpg -F message=FlexMk -o marked.png http://localhost:7860/api/embed
+curl -F image=@cat.jpg -F message=Hi -o marked.png http://localhost:7860/api/embed
 curl -F image=@marked.png http://localhost:7860/api/extract
 ```
 
-The image is split into a 4×4 grid (128-bit model) and each block carries `bits_per_block` bits in the most
-significant positions, which is the capacity/robustness knob: 1 → 16 bits (most robust), 3 → 48 bits
-(the bits the released model is trained on), 8 → 128 bits. With `full_res=true` the 128×128 watermark
+The image is split into α×α blocks (α = 32 → a 4×4 grid) and each block carries `bits_per_block` bits in the
+most significant positions. The paper uses 1 bit per block (α = 32 → 16 bits, α = 16 → 64, α = 8 → 256);
+more bits per block trade robustness for capacity. With `full_res=true` the 128×128 watermark
 residual is upsampled onto the original image so the output keeps its resolution.
 
 ### Hugging Face Space
