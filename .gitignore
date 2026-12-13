@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+models/*.pth
+models/*.pt
+.pytest_cache/
